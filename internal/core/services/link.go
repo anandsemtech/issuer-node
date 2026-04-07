@@ -263,10 +263,18 @@ func (ls *Link) IssueOrFetchClaim(ctx context.Context, issuerDID w3c.DID, userDI
 		return nil, err
 	}
 
+	log.Info(ctx, "link proof flags",
+		"credentialSignatureProof", link.CredentialSignatureProof,
+		"credentialMTPProof", link.CredentialMTPProof,
+	)
+
+	// Diagnostic/test forcing for ADI flow:
+	// request both proofs explicitly so we can verify whether the backend is still dropping BJJ.
 	claimRequestProofs := ports.ClaimRequestProofs{
-		BJJSignatureProof2021:      link.CredentialSignatureProof,
-		Iden3SparseMerkleTreeProof: link.CredentialMTPProof,
+		BJJSignatureProof2021:      true,
+		Iden3SparseMerkleTreeProof: true,
 	}
+
 	if len(issuedByUser) == 0 {
 		identity, err := ls.identityService.GetByDID(ctx, issuerDID)
 		if err != nil {
@@ -275,7 +283,8 @@ func (ls *Link) IssueOrFetchClaim(ctx context.Context, issuerDID w3c.DID, userDI
 		}
 		credentialStatusType := verifiable.CredentialStatusType(identity.AuthCoreClaimRevocationStatus.Type)
 		link.CredentialSubject["id"] = userDID.String()
-		claimReq := ports.NewCreateClaimRequest(&issuerDID,
+		claimReq := ports.NewCreateClaimRequest(
+			&issuerDID,
 			nil,
 			schema.URL,
 			link.CredentialSubject,
@@ -298,41 +307,62 @@ func (ls *Link) IssueOrFetchClaim(ctx context.Context, issuerDID w3c.DID, userDI
 			return nil, err
 		}
 
-		err = ls.storage.Pgx.BeginFunc(ctx,
-			func(tx pgx.Tx) error {
-				link.IssuedClaims += 1
-				_, err := ls.linkRepository.Save(ctx, ls.storage.Pgx, link)
-				if err != nil {
-					return err
-				}
+		log.Info(ctx, "created credential proof presence",
+			"credentialID", credentialIssued.ID.String(),
+			"hasMTPProof", credentialIssued.MTPProof.Bytes != nil,
+			"hasSignatureProof", credentialIssued.SignatureProof.Bytes != nil,
+		)
 
-				credentialIssuedID, err = ls.claimRepository.Save(ctx, ls.storage.Pgx, credentialIssued)
-				if err != nil {
-					return err
-				}
+		err = ls.storage.Pgx.BeginFunc(ctx, func(tx pgx.Tx) error {
+			link.IssuedClaims += 1
+			_, err := ls.linkRepository.Save(ctx, ls.storage.Pgx, link)
+			if err != nil {
+				return err
+			}
 
-				return nil
-			})
+			credentialIssuedID, err = ls.claimRepository.Save(ctx, ls.storage.Pgx, credentialIssued)
+			if err != nil {
+				return err
+			}
+
+			return nil
+		})
 		if err != nil {
 			return nil, err
 		}
 	} else {
 		credentialIssuedID = issuedByUser[0].ID
 		credentialIssued = issuedByUser[0]
+
+		log.Info(ctx, "reusing existing credential proof presence",
+			"credentialID", credentialIssued.ID.String(),
+			"hasMTPProof", credentialIssued.MTPProof.Bytes != nil,
+			"hasSignatureProof", credentialIssued.SignatureProof.Bytes != nil,
+		)
 	}
 
 	credentialIssued.ID = credentialIssuedID
+
+	log.Info(ctx, "offering credential proof presence",
+		"credentialID", credentialIssued.ID.String(),
+		"hasMTPProof", credentialIssued.MTPProof.Bytes != nil,
+		"hasSignatureProof", credentialIssued.SignatureProof.Bytes != nil,
+		"linkCredentialSignatureProof", link.CredentialSignatureProof,
+		"linkCredentialMTPProof", link.CredentialMTPProof,
+	)
+
 	if link.CredentialSignatureProof {
 		credOffer, err := notifications.NewOfferMsg(fmt.Sprintf(ports.AgentUrl, hostURL), credentialIssued)
 		return credOffer, err
-	} else {
-		if credentialIssued.MTPProof.Bytes != nil {
-			credOffer, err := notifications.NewOfferMsg(fmt.Sprintf(ports.AgentUrl, hostURL), credentialIssued)
-			return credOffer, err
-		}
-		log.Info(ctx, "credential issued without MTP proof. Publishing state have to be done", "credential", credentialIssued.ID.String())
-		return nil, nil
 	}
+
+	if credentialIssued.MTPProof.Bytes != nil {
+		credOffer, err := notifications.NewOfferMsg(fmt.Sprintf(ports.AgentUrl, hostURL), credentialIssued)
+		return credOffer, err
+	}
+
+	log.Info(ctx, "credential issued without MTP proof. Publishing state have to be done", "credential", credentialIssued.ID.String())
+	return nil, nil
 }
 
 // ProcessCallBack - process the callback.

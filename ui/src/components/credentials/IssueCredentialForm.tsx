@@ -86,6 +86,7 @@ function addErrorToPath(inputErrors: InputErrors, path: string[], error: string)
 export function IssueCredentialForm({
   did,
   initialValues,
+  isEthIssuer,
   isLoading,
   onBack,
   onSelectApiSchema,
@@ -94,6 +95,7 @@ export function IssueCredentialForm({
 }: {
   did?: string;
   initialValues: IssueCredentialFormData;
+  isEthIssuer: boolean;
   isLoading: boolean;
   onBack: () => void;
   onSelectApiSchema: (apiSchema: ApiSchema) => void;
@@ -214,7 +216,6 @@ export function IssueCredentialForm({
             setInputErrors(
               validate.errors.reduce((acc: InputErrors, curr: ErrorObject): InputErrors => {
                 if (curr.keyword === "required") {
-                  // filtering out required errors since we manage these from the antd form
                   return acc;
                 } else {
                   const errorMsg = curr.message
@@ -465,12 +466,31 @@ export function IssueCredentialForm({
     return aborter;
   }, [fetchBlockChains]);
 
+  useEffect(() => {
+    if (isEthIssuer) {
+      form.setFieldValue("proofTypes", [
+  ProofType.BJJSignature2021,
+  ProofType.Iden3SparseMerkleTreeProof,
+]);
+    }
+  }, [form, isEthIssuer]);
+
   return (
     <Form
       form={form}
       initialValues={initialValues}
       layout="vertical"
       onFinish={(values: IssueCredentialFormData) => {
+        const safeValues = isEthIssuer
+          ? {
+              ...values,
+              proofTypes: [
+                            ProofType.BJJSignature2021,
+                            ProofType.Iden3SparseMerkleTreeProof,
+                          ],
+            }
+          : values;
+
         const jsonSchemaData = isAsyncTaskDataAvailable(jsonSchema) ? jsonSchema.data : undefined;
         const credentialSubjectAttributeWithoutId =
           jsonSchemaData && extractCredentialSubjectAttributeWithoutId(jsonSchemaData);
@@ -478,11 +498,11 @@ export function IssueCredentialForm({
         if (
           jsonSchemaData &&
           credentialSubjectAttributeWithoutId &&
-          values.credentialSubject &&
-          isFormValid(values.credentialSubject, credentialSubjectAttributeWithoutId) &&
+          safeValues.credentialSubject &&
+          isFormValid(safeValues.credentialSubject, credentialSubjectAttributeWithoutId) &&
           apiSchema
         ) {
-          onSubmit({ apiSchema, jsonSchema: jsonSchemaData, values });
+          onSubmit({ apiSchema, jsonSchema: jsonSchemaData, values: safeValues });
         } else {
           void message.error("Error validating the data against the schema");
         }
@@ -502,6 +522,13 @@ export function IssueCredentialForm({
               url: displayMethod.url,
             });
           }
+        }
+
+        if (isEthIssuer) {
+          form.setFieldValue("proofTypes", [
+  ProofType.BJJSignature2021,
+  ProofType.Iden3SparseMerkleTreeProof,
+]);
         }
 
         const jsonSchemaData = isAsyncTaskDataAvailable(jsonSchema) ? jsonSchema.data : undefined;
@@ -601,15 +628,17 @@ export function IssueCredentialForm({
                       >
                         <Checkbox.Group>
                           <Space direction="vertical">
-                            <Checkbox value={ProofType.BJJSignature2021}>
-                              <Typography.Text>
-                                Signature-based ({ProofType.BJJSignature2021})
-                              </Typography.Text>
+                            {!isEthIssuer && (
+                              <Checkbox value={ProofType.BJJSignature2021}>
+                                <Typography.Text>
+                                  Signature-based ({ProofType.BJJSignature2021})
+                                </Typography.Text>
 
-                              <Typography.Text type="secondary">
-                                Credential signed by the issuer using a BJJ private key.
-                              </Typography.Text>
-                            </Checkbox>
+                                <Typography.Text type="secondary">
+                                  Credential signed by the issuer using a BJJ private key.
+                                </Typography.Text>
+                              </Checkbox>
+                            )}
 
                             <Checkbox value={ProofType.Iden3SparseMerkleTreeProof}>
                               <Typography.Text>
@@ -619,6 +648,7 @@ export function IssueCredentialForm({
                               <Typography.Text type="secondary">
                                 Credential will be added to the issuer&apos;s state tree. The state
                                 transition involves an on-chain transaction and gas fees.
+                                {isEthIssuer ? " ETH issuers use this proof type only." : ""}
                               </Typography.Text>
                             </Checkbox>
                           </Space>

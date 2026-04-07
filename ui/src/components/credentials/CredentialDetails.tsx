@@ -1,5 +1,5 @@
-import { Button, Card, Col, Grid, Row, Space, Typography } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { Alert, Button, Card, Col, Grid, Row, Space, Typography } from "antd";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { generatePath, useNavigate, useParams } from "react-router-dom";
 
 import { getCredential, getIssuedMessages } from "src/adapters/api/credentials";
@@ -36,6 +36,43 @@ import { CREDENTIALS_TABS, DELETE, REVOKE } from "src/utils/constants";
 import { formatDate } from "src/utils/forms";
 import { extractCredentialSubjectAttribute } from "src/utils/jsonSchemas";
 
+type IssuedMessagesState =
+  | AsyncTask<[IssuedMessage, IssuedMessage], AppError>
+  | { status: "waitingForPublication" };
+
+function isWaitingForPublicationError(error: AppError): boolean {
+  const msg = String(error.message ?? "").toLowerCase();
+
+  return (
+    msg.includes("state must be published before fetching mtp type credentials") ||
+    msg.includes("credential requires issuer state to be published") ||
+    (msg.includes("409") && msg.includes("state")) ||
+    (msg.includes("409") && msg.includes("mtp"))
+  );
+}
+
+function hasIssuedMessagesFailed(
+  task: IssuedMessagesState
+): task is { status: "failed"; error: AppError } {
+  return task.status === "failed";
+}
+
+function isIssuedMessagesLoading(task: IssuedMessagesState): boolean {
+  return task.status === "pending" || task.status === "loading";
+}
+
+function isIssuedMessagesDataAvailable(
+  task: IssuedMessagesState
+): task is { status: "successful"; data: [IssuedMessage, IssuedMessage] } {
+  return task.status === "successful";
+}
+
+function isIssuedMessagesWaiting(
+  task: IssuedMessagesState
+): task is { status: "waitingForPublication" } {
+  return task.status === "waitingForPublication";
+}
+
 export function CredentialDetails() {
   const navigate = useNavigate();
   const { credentialID } = useParams();
@@ -50,14 +87,15 @@ export function CredentialDetails() {
   >({
     status: "pending",
   });
+
   const [credential, setCredential] = useState<AsyncTask<Credential, AppError>>({
     status: "pending",
   });
-  const [issuedMessages, setIssuedMessages] = useState<
-    AsyncTask<[IssuedMessage, IssuedMessage], AppError>
-  >({
+
+  const [issuedMessages, setIssuedMessages] = useState<IssuedMessagesState>({
     status: "pending",
   });
+
   const [showDeleteModal, setShowDeleteModal] = useState<boolean>(false);
   const [showRevokeModal, setShowRevokeModal] = useState<boolean>(false);
 
@@ -69,6 +107,7 @@ export function CredentialDetails() {
         if (response.success) {
           const [jsonSchema] = response.data;
           const credentialSubjectAttribute = extractCredentialSubjectAttribute(jsonSchema);
+
           if (credentialSubjectAttribute) {
             const parsedCredentialSubject = getAttributeValueParser(
               credentialSubjectAttribute
@@ -115,65 +154,93 @@ export function CredentialDetails() {
 
   const fetchCredentialIssuedMessages = useCallback(
     (signal?: AbortSignal) => {
-      if (credentialID) {
-        setIssuedMessages({ status: "loading" });
+      if (!credentialID) return;
 
-        void getIssuedMessages({ credentialID, env, identifier, signal }).then((response) => {
-          if (response.success) {
-            setIssuedMessages({ data: response.data, status: "successful" });
-          } else {
-            if (!isAbortedError(response.error)) {
-              setIssuedMessages({ error: response.error, status: "failed" });
-            }
-          }
-        });
-      }
+      setIssuedMessages((current) =>
+        current.status === "successful" ? current : { status: "loading" }
+      );
+
+      void getIssuedMessages({ credentialID, env, identifier, signal }).then((response) => {
+        if (response.success) {
+          setIssuedMessages({ data: response.data, status: "successful" });
+          return;
+        }
+
+        if (isAbortedError(response.error)) {
+          return;
+        }
+
+        if (isWaitingForPublicationError(response.error)) {
+          setIssuedMessages({ status: "waitingForPublication" });
+          return;
+        }
+
+        setIssuedMessages({ error: response.error, status: "failed" });
+      });
     },
     [credentialID, env, identifier]
   );
 
   const fetchCredential = useCallback(
     async (signal?: AbortSignal) => {
-      if (credentialID) {
-        setCredential({ status: "loading" });
+      if (!credentialID) return;
 
-        const response = await getCredential({
-          credentialID,
-          env,
-          identifier,
-          signal,
-        });
+      setCredential({ status: "loading" });
 
-        if (response.success) {
-          setCredential({ data: response.data, status: "successful" });
-          if (response.data.type === "plain") {
-            fetchJsonSchemaFromUrl({ credential: response.data.data });
-          }
-          fetchCredentialIssuedMessages(signal);
-        } else {
-          if (!isAbortedError(response.error)) {
-            setCredential({ error: response.error, status: "failed" });
-          }
+      const response = await getCredential({
+        credentialID,
+        env,
+        identifier,
+        signal,
+      });
+
+      if (response.success) {
+        setCredential({ data: response.data, status: "successful" });
+
+        if (response.data.type === "plain") {
+          fetchJsonSchemaFromUrl({ credential: response.data.data });
         }
+
+        fetchCredentialIssuedMessages(signal);
+      } else if (!isAbortedError(response.error)) {
+        setCredential({ error: response.error, status: "failed" });
       }
     },
-    [env, fetchJsonSchemaFromUrl, fetchCredentialIssuedMessages, credentialID, identifier]
+    [credentialID, env, identifier, fetchCredentialIssuedMessages, fetchJsonSchemaFromUrl]
   );
 
   useEffect(() => {
-    if (credentialID) {
-      const { aborter } = makeRequestAbortable(fetchCredential);
-      return aborter;
-    }
-    return;
-  }, [fetchCredential, credentialID]);
+    if (!credentialID) return;
 
-  const loading =
-    isAsyncTaskStarting(credential) ||
-    (isAsyncTaskDataAvailable(credential) &&
-      credential.data.type === "plain" &&
-      isAsyncTaskStarting(credentialSubjectValue)) ||
-    isAsyncTaskStarting(issuedMessages);
+    const { aborter } = makeRequestAbortable(fetchCredential);
+    return aborter;
+  }, [credentialID, fetchCredential]);
+
+  useEffect(() => {
+    if (!credentialID) return;
+    if (!isIssuedMessagesWaiting(issuedMessages)) return;
+
+    const controller = new AbortController();
+
+    const timer = window.setTimeout(() => {
+      fetchCredentialIssuedMessages(controller.signal);
+    }, 5000);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [credentialID, issuedMessages, fetchCredentialIssuedMessages]);
+
+  const loading = useMemo(
+    () =>
+      isAsyncTaskStarting(credential) ||
+      (isAsyncTaskDataAvailable(credential) &&
+        credential.data.type === "plain" &&
+        isAsyncTaskStarting(credentialSubjectValue)) ||
+      isIssuedMessagesLoading(issuedMessages),
+    [credential, credentialSubjectValue, issuedMessages]
+  );
 
   return (
     <SiderLayoutContent
@@ -194,13 +261,17 @@ export function CredentialDetails() {
               />
             </Card>
           );
-        } else if (hasAsyncTaskFailed(issuedMessages)) {
+        }
+
+        if (hasIssuedMessagesFailed(issuedMessages)) {
           return (
             <Card className="centered">
               <ErrorResult error={issuedMessages.error.message} />
             </Card>
           );
-        } else if (hasAsyncTaskFailed(credentialSubjectValue)) {
+        }
+
+        if (hasAsyncTaskFailed(credentialSubjectValue)) {
           return (
             <Card className="centered">
               <ErrorResult
@@ -208,157 +279,188 @@ export function CredentialDetails() {
               />
             </Card>
           );
-        } else if (loading) {
+        }
+
+        if (loading) {
           return (
             <Card className="centered">
               <LoadingResult />
             </Card>
           );
-        } else {
-          const {
-            credentialStatus,
-            expirationDate,
-            issuanceDate,
-            proofTypes,
-            revoked,
-            schemaHash,
-            schemaType,
-          } = credential.data.data;
+        }
 
-          const [universalLinkResponse, deepLinkResponse] = issuedMessages.data;
-
+        if (!isAsyncTaskDataAvailable(credential)) {
           return (
-            <Card
-              className="centered"
-              extra={
-                <Row gutter={[0, 8]} justify="end">
-                  <Col>
-                    <Button
-                      danger
-                      disabled={revoked}
-                      icon={<IconClose />}
-                      onClick={() => setShowRevokeModal(true)}
-                      type="text"
-                    >
-                      {sm && REVOKE}
-                    </Button>
-                  </Col>
-
-                  <Col>
-                    <Button
-                      danger
-                      icon={<IconTrash />}
-                      onClick={() => setShowDeleteModal(true)}
-                      type="text"
-                    >
-                      {sm && DELETE}
-                    </Button>
-                  </Col>
-                </Row>
-              }
-              title={schemaType}
-            >
-              <Space direction="vertical" size="large">
-                <Card className="background-grey">
-                  <Space direction="vertical">
-                    <Typography.Text type="secondary">CREDENTIAL DETAILS</Typography.Text>
-
-                    <Detail label="Proof type" text={proofTypes.join(", ")} />
-
-                    <Detail label="Creation date" text={formatDate(issuanceDate)} />
-
-                    <Detail
-                      label="Credential expiration date"
-                      text={expirationDate ? formatDate(expirationDate) : "-"}
-                    />
-
-                    <Detail
-                      label="Revocation nonce"
-                      text={credentialStatus.revocationNonce.toString()}
-                    />
-
-                    <Detail label="Credential status type" text={credentialStatus.type} />
-
-                    <Detail
-                      label="Refresh Service"
-                      text={
-                        credential.data.type === "plain"
-                          ? credential.data.data.refreshService
-                            ? credential.data.data.refreshService.id
-                            : "-"
-                          : "(encrypted)"
-                      }
-                    />
-
-                    <Detail
-                      copyable={
-                        !!(credential.data.type === "plain" && credential.data.data.displayMethod)
-                      }
-                      label="Display Method"
-                      text={
-                        credential.data.type === "plain"
-                          ? credential.data.data.displayMethod
-                            ? credential.data.data.displayMethod.id
-                            : "-"
-                          : "(encrypted)"
-                      }
-                    />
-
-                    <Detail
-                      copyable={credential.data.type === "plain"}
-                      ellipsisPosition={5}
-                      label="Issued to identifier"
-                      text={
-                        credential.data.type === "plain"
-                          ? credential.data.data.userID
-                          : "(encrypted)"
-                      }
-                    />
-
-                    <Detail copyable label="Schema hash" text={schemaHash} />
-
-                    <Detail
-                      copyable
-                      downloadLink
-                      href={universalLinkResponse.universalLink}
-                      label="Universal link"
-                      text={universalLinkResponse.universalLink}
-                    />
-
-                    <Detail
-                      copyable
-                      downloadLink
-                      href={deepLinkResponse.universalLink}
-                      label="Deep link"
-                      text={deepLinkResponse.universalLink}
-                    />
-                  </Space>
-                </Card>
-
-                <Card className="background-grey">
-                  <Space direction="vertical" size="middle">
-                    <Typography.Text type="secondary">ATTRIBUTES</Typography.Text>
-
-                    {isAsyncTaskDataAvailable(credential) &&
-                      credential.data.type === "encrypted" && (
-                        <Typography.Text type="secondary">
-                          Attribute values are hidden because the credential data is encrypted
-                        </Typography.Text>
-                      )}
-
-                    {isAsyncTaskDataAvailable(credentialSubjectValue) && (
-                      <ObjectAttributeValueTree
-                        attributeValue={credentialSubjectValue.data}
-                        className="background-grey"
-                      />
-                    )}
-                  </Space>
-                </Card>
-              </Space>
+            <Card className="centered">
+              <LoadingResult />
             </Card>
           );
         }
+
+        const {
+          credentialStatus,
+          expirationDate,
+          issuanceDate,
+          proofTypes,
+          revoked,
+          schemaHash,
+          schemaType,
+        } = credential.data.data;
+
+        const universalLinkResponse = isIssuedMessagesDataAvailable(issuedMessages)
+          ? issuedMessages.data[0]
+          : null;
+
+        const deepLinkResponse = isIssuedMessagesDataAvailable(issuedMessages)
+          ? issuedMessages.data[1]
+          : null;
+
+        return (
+          <Card
+            className="centered"
+            extra={
+              <Row gutter={[0, 8]} justify="end">
+                <Col>
+                  <Button
+                    danger
+                    disabled={revoked}
+                    icon={<IconClose />}
+                    onClick={() => setShowRevokeModal(true)}
+                    type="text"
+                  >
+                    {sm && REVOKE}
+                  </Button>
+                </Col>
+
+                <Col>
+                  <Button
+                    danger
+                    icon={<IconTrash />}
+                    onClick={() => setShowDeleteModal(true)}
+                    type="text"
+                  >
+                    {sm && DELETE}
+                  </Button>
+                </Col>
+              </Row>
+            }
+            title={schemaType}
+          >
+            <Space direction="vertical" size="large" style={{ width: "100%" }}>
+              {isIssuedMessagesWaiting(issuedMessages) && (
+                <Alert
+                  message="Credential issued"
+                  description="Issuer state is still being published. The credential offer links will appear automatically once publication completes."
+                  showIcon
+                  type="info"
+                />
+              )}
+
+              <Card className="background-grey">
+                <Space direction="vertical">
+                  <Typography.Text type="secondary">CREDENTIAL DETAILS</Typography.Text>
+
+                  <Detail label="Proof type" text={proofTypes.join(", ")} />
+
+                  <Detail label="Creation date" text={formatDate(issuanceDate)} />
+
+                  <Detail
+                    label="Credential expiration date"
+                    text={expirationDate ? formatDate(expirationDate) : "-"}
+                  />
+
+                  <Detail
+                    label="Revocation nonce"
+                    text={credentialStatus.revocationNonce.toString()}
+                  />
+
+                  <Detail label="Credential status type" text={credentialStatus.type} />
+
+                  <Detail
+                    label="Refresh Service"
+                    text={
+                      credential.data.type === "plain"
+                        ? credential.data.data.refreshService
+                          ? credential.data.data.refreshService.id
+                          : "-"
+                        : "(encrypted)"
+                    }
+                  />
+
+                  <Detail
+                    copyable={
+                      !!(credential.data.type === "plain" && credential.data.data.displayMethod)
+                    }
+                    label="Display Method"
+                    text={
+                      credential.data.type === "plain"
+                        ? credential.data.data.displayMethod
+                          ? credential.data.data.displayMethod.id
+                          : "-"
+                        : "(encrypted)"
+                    }
+                  />
+
+                  <Detail
+                    copyable={credential.data.type === "plain"}
+                    ellipsisPosition={5}
+                    label="Issued to identifier"
+                    text={
+                      credential.data.type === "plain"
+                        ? credential.data.data.userID
+                        : "(encrypted)"
+                    }
+                  />
+
+                  <Detail copyable label="Schema hash" text={schemaHash} />
+
+                  <Detail
+                    copyable={!!universalLinkResponse}
+                    downloadLink={!!universalLinkResponse}
+                    href={universalLinkResponse?.universalLink}
+                    label="Universal link"
+                    text={
+                      universalLinkResponse?.universalLink ??
+                      "Waiting for issuer state publication..."
+                    }
+                  />
+
+                  <Detail
+                    copyable={!!deepLinkResponse}
+                    downloadLink={!!deepLinkResponse}
+                    href={deepLinkResponse?.universalLink}
+                    label="Deep link"
+                    text={
+                      deepLinkResponse?.universalLink ??
+                      "Waiting for issuer state publication..."
+                    }
+                  />
+                </Space>
+              </Card>
+
+              <Card className="background-grey">
+                <Space direction="vertical" size="middle">
+                  <Typography.Text type="secondary">ATTRIBUTES</Typography.Text>
+
+                  {credential.data.type === "encrypted" && (
+                    <Typography.Text type="secondary">
+                      Attribute values are hidden because the credential data is encrypted
+                    </Typography.Text>
+                  )}
+
+                  {isAsyncTaskDataAvailable(credentialSubjectValue) && (
+                    <ObjectAttributeValueTree
+                      attributeValue={credentialSubjectValue.data}
+                      className="background-grey"
+                    />
+                  )}
+                </Space>
+              </Card>
+            </Space>
+          </Card>
+        );
       })()}
+
       {isAsyncTaskDataAvailable(credential) && showDeleteModal && (
         <CredentialDeleteModal
           credential={credential.data}
@@ -372,6 +474,7 @@ export function CredentialDetails() {
           }
         />
       )}
+
       {isAsyncTaskDataAvailable(credential) && showRevokeModal && (
         <CredentialRevokeModal
           credential={credential.data}

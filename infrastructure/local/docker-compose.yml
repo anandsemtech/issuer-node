@@ -67,6 +67,21 @@ services:
       timeout: 5s
       retries: 5
 
+  verifier:
+    build:
+      context: ../../../adi-id-verifier-backend   # <-- adjust this path
+      dockerfile: Dockerfile
+    image: adi-verifier-backend:local
+    ports:
+      - "3010:3010"
+    env_file:
+      - ../../../adi-id-verifier-backend/.env     # or keep env next to compose
+    volumes:
+      - ../../../adi-id-verifier-backend/keys:/app/keys:rw
+      - ../../../adi-id-verifier-backend/resolvers_settings.yaml:/app/resolvers_settings.yaml:ro
+    restart: on-failure:3
+
+
 networks:
   default:
     name: issuer-network

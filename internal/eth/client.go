@@ -323,7 +323,6 @@ func (c *Client) GetTransactionByID(ctx context.Context, txID string) (*types.Tr
 
 // CreateTxOpts creates a new transaction signer
 func (c *Client) CreateTxOpts(ctx context.Context, kmsKey kms.KeyID) (*bind.TransactOpts, error) {
-	//nolint:all
 	addr, err := c.getAddress(kmsKey)
 	if err != nil {
 		return nil, err
@@ -336,15 +335,25 @@ func (c *Client) CreateTxOpts(ctx context.Context, kmsKey kms.KeyID) (*bind.Tran
 		Signer: sigFn,
 	}
 
-	if !c.Config.GasLess { // Some Ethereum nodes don't support eth_maxPriorityFeePerGas so we set GasLess = true
+	if !c.Config.GasLess { // EIP-1559 transaction
 		tip, err := c.suggestGasTipCap(ctx)
 		if err != nil {
 			return nil, err
 		}
+
+		gasPrice, err := c.getGasPrice(ctx)
+		if err != nil {
+			log.Error(ctx, "failed to get gas price", "err", err)
+			return nil, err
+		}
+
 		opts.GasPrice = nil
-		gasLimit := uint64(0)
-		opts.GasLimit = gasLimit
 		opts.GasTipCap = tip
+		opts.GasFeeCap = gasPrice
+		opts.GasLimit = uint64(c.Config.DefaultGasLimit)
+		opts.Context = ctx
+		opts.NoSend = false
+
 		return opts, nil
 	}
 
@@ -405,10 +414,10 @@ func (c *Client) CreateRawTx(ctx context.Context, txParams TransactionParams) (*
 		_ctx2, cancel2 := context.WithTimeout(ctx, c.Config.RPCResponseTimeout)
 		defer cancel2()
 		gasLimit, err := c.client.EstimateGas(_ctx2, ethereum.CallMsg{
-			From:  txParams.FromAddress, // the sender of the 'transaction'
+			From:  txParams.FromAddress,
 			To:    &txParams.ToAddress,
-			Gas:   0,              // wei <-> gas exchange ratio
-			Value: txParams.Value, // amount of wei sent along with the call
+			Gas:   0,
+			Value: txParams.Value,
 			Data:  txParams.Payload,
 		})
 
@@ -424,12 +433,8 @@ func (c *Client) CreateRawTx(ctx context.Context, txParams TransactionParams) (*
 		}
 
 		if txParams.BaseFee == nil {
-			// since ETH and Polygon blockchain already supports London fork.
-			// no need set special block.
 			baseFee := eip1559.CalcBaseFee(&params.ChainConfig{LondonBlock: big.NewInt(1)}, latestBlockHeader)
 
-			// add 25% to baseFee. baseFee always small value.
-			// since we use dynamic fee transactions we will get not used gas back.
 			b := math.Round(float64(baseFee.Int64()) * feeIncrement)
 			baseFee = big.NewInt(int64(b))
 			txParams.BaseFee = baseFee
@@ -439,8 +444,6 @@ func (c *Client) CreateRawTx(ctx context.Context, txParams TransactionParams) (*
 			_ctx3, cancel3 := context.WithTimeout(ctx, c.Config.RPCResponseTimeout)
 			defer cancel3()
 			gasTip, err := c.client.SuggestGasTipCap(_ctx3)
-			// since hardhad doesn't support 'eth_maxPriorityFeePerGas' rpc call.
-			// we should hardcode 0 as a mainer tips. More information: https://github.com/NomicFoundation/hardhat/issues/1664#issuecomment-1149006010
 			if err != nil && strings.Contains(err.Error(), "eth_maxPriorityFeePerGas not found") {
 				log.Error(ctx, "failed get suggest gas tip: %s. use 0 instead", "err", err)
 				gasTip = big.NewInt(0)
@@ -454,7 +457,6 @@ func (c *Client) CreateRawTx(ctx context.Context, txParams TransactionParams) (*
 
 		baseTx.GasTipCap = txParams.GasTips
 		baseTx.GasFeeCap = maxGasPricePerFee
-
 	}
 
 	tx := types.NewTx(baseTx)
@@ -561,7 +563,30 @@ func (c *Client) signerFnFactory(ctx context.Context, signingKeyID kms.KeyID) fu
 			return nil, err
 		}
 
-		return tx.WithSignature(signer, sig)
+		// Normalize Ethereum recovery id if Vault/KMS returns 27/28.
+		// go-ethereum tx.WithSignature expects V as 0/1.
+		if len(sig) == 65 && sig[64] >= 27 {
+			sig[64] -= 27
+		}
+
+		signedTx, err := tx.WithSignature(signer, sig)
+		if err != nil {
+			return nil, err
+		}
+
+		recovered, err := types.Sender(signer, signedTx)
+		if err != nil {
+			log.Error(ctx, "failed to recover sender from signed tx", "err", err)
+		} else {
+			log.Info(ctx, "signed tx sender check",
+				"expected_from", address.Hex(),
+				"recovered_from", recovered.Hex(),
+				"sig_len", len(sig),
+				"v", sig[64],
+			)
+		}
+
+		return signedTx, nil
 	}
 }
 
