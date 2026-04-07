@@ -16,6 +16,7 @@ import (
 	"github.com/polygonid/sh-id-platform/internal/core/domain"
 	"github.com/polygonid/sh-id-platform/internal/core/ports"
 	"github.com/polygonid/sh-id-platform/internal/core/services"
+	"github.com/polygonid/sh-id-platform/internal/kms"
 	"github.com/polygonid/sh-id-platform/internal/log"
 	"github.com/polygonid/sh-id-platform/internal/repositories"
 	"github.com/polygonid/sh-id-platform/internal/schema"
@@ -59,7 +60,24 @@ func (s *Server) CreateCredential(ctx context.Context, request CreateCredentialR
 	}
 
 	claimRequestProofs := ports.ClaimRequestProofs{}
+
+	identity, err := s.identityService.GetByDID(ctx, *did)
+	if err != nil {
+		return CreateCredential500JSONResponse{N500JSONResponse{Message: err.Error()}}, nil
+	}
+
+	isEthIssuer := identity.KeyType == string(kms.KeyTypeEthereum)
+
+	log.Info(ctx, "create credential proof decision",
+		"issuerDID", did.String(),
+		"identityKeyType", identity.KeyType,
+		"isEthIssuer", isEthIssuer,
+		"requestedProofsNil", request.Body.Proofs == nil,
+	)
+
 	if request.Body.Proofs == nil {
+		// Diagnostic/test forcing for ADI flow:
+		// request both proofs explicitly.
 		claimRequestProofs.BJJSignatureProof2021 = true
 		claimRequestProofs.Iden3SparseMerkleTreeProof = true
 	} else {
@@ -72,9 +90,25 @@ func (s *Server) CreateCredential(ctx context.Context, request CreateCredentialR
 				claimRequestProofs.Iden3SparseMerkleTreeProof = true
 				continue
 			}
-			return CreateCredential400JSONResponse{N400JSONResponse{Message: fmt.Sprintf("unsupported proof type: %s", proof)}}, nil
+			return CreateCredential400JSONResponse{
+				N400JSONResponse{Message: fmt.Sprintf("unsupported proof type: %s", proof)},
+			}, nil
+		}
+
+		// Temporarily bypass ETH-only restriction for debugging ADI issuance behavior.
+		if false && isEthIssuer && claimRequestProofs.BJJSignatureProof2021 {
+			return CreateCredential400JSONResponse{
+				N400JSONResponse{
+					Message: "BJJSignature2021 is not supported for ETH issuer identities; use Iden3SparseMerkleTreeProof",
+				},
+			}, nil
 		}
 	}
+
+	log.Info(ctx, "final claimRequestProofs",
+		"BJJSignatureProof2021", claimRequestProofs.BJJSignatureProof2021,
+		"Iden3SparseMerkleTreeProof", claimRequestProofs.Iden3SparseMerkleTreeProof,
+	)
 
 	var credentialStatusType *verifiable.CredentialStatusType
 	credentialStatusType, err = s.validateStatusType(ctx, did, (*string)(request.Body.CredentialStatusType))
@@ -97,8 +131,25 @@ func (s *Server) CreateCredential(ctx context.Context, request CreateCredentialR
 		return CreateCredential400JSONResponse{N400JSONResponse{Message: fmt.Sprintf("Credential Status Type '%s' is not supported by the issuer", *credentialStatusType)}}, nil
 	}
 
-	req := ports.NewCreateClaimRequest(did, request.Body.ClaimID, request.Body.CredentialSchema, request.Body.CredentialSubject, expiration, request.Body.Type, request.Body.Version, request.Body.SubjectPosition, request.Body.MerklizedRootPosition, claimRequestProofs, nil, false, *credentialStatusType, toVerifiableRefreshService(request.Body.RefreshService), request.Body.RevNonce,
-		toVerifiableDisplayMethod(request.Body.DisplayMethod), (*ports.EncryptionKey)(request.Body.EncryptionKey))
+	req := ports.NewCreateClaimRequest(
+		did,
+		request.Body.ClaimID,
+		request.Body.CredentialSchema,
+		request.Body.CredentialSubject,
+		expiration,
+		request.Body.Type,
+		request.Body.Version,
+		request.Body.SubjectPosition,
+		request.Body.MerklizedRootPosition,
+		claimRequestProofs,
+		nil,
+		false,
+		*credentialStatusType,
+		toVerifiableRefreshService(request.Body.RefreshService),
+		request.Body.RevNonce,
+		toVerifiableDisplayMethod(request.Body.DisplayMethod),
+		(*ports.EncryptionKey)(request.Body.EncryptionKey),
+	)
 
 	resp, err := s.claimService.Save(ctx, req)
 	if err != nil {
@@ -265,7 +316,7 @@ func (s *Server) GetCredentials(ctx context.Context, request GetCredentialsReque
 		Items: response,
 		Meta: PaginatedMetadata{
 			MaxResults: filter.MaxResults,
-			Page:       1, // default
+			Page:       1,
 			Total:      total,
 		},
 	}
@@ -373,7 +424,11 @@ func (s *Server) GetCredentialOffer(ctx context.Context, request GetCredentialOf
 func (s *Server) validateStatusType(ctx context.Context, did *w3c.DID, credentialStatusTypeRequest *string) (*verifiable.CredentialStatusType, error) {
 	var credentialStatusType verifiable.CredentialStatusType
 	if credentialStatusTypeRequest != nil && *credentialStatusTypeRequest != "" {
-		allowedCredentialStatuses := []string{string(verifiable.Iden3commRevocationStatusV1), string(verifiable.Iden3ReverseSparseMerkleTreeProof), string(verifiable.Iden3OnchainSparseMerkleTreeProof2023)}
+		allowedCredentialStatuses := []string{
+			string(verifiable.Iden3commRevocationStatusV1),
+			string(verifiable.Iden3ReverseSparseMerkleTreeProof),
+			string(verifiable.Iden3OnchainSparseMerkleTreeProof2023),
+		}
 		if !slices.Contains(allowedCredentialStatuses, *credentialStatusTypeRequest) {
 			return nil, fmt.Errorf("Invalid Credential Status Type '%s'. Allowed Iden3commRevocationStatusV1.0, Iden3ReverseSparseMerkleTreeProof or Iden3OnchainSparseMerkleTreeProof2023.", *credentialStatusTypeRequest)
 		}

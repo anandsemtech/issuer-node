@@ -69,6 +69,18 @@ func (pb *PublisherEthGateway) PublishState(ctx context.Context, identifier *w3c
 		return nil, err
 	}
 
+	log.Info(ctx, "Issuer ID details",
+		"issuerDID", identifier.String(),
+		"issuerID", id.BigInt().String(),
+		"idType", id.Type(),
+	)
+
+	log.Info(ctx, "Issuer ID details",
+		"issuerDID", identifier.String(),
+		"issuerID", id.BigInt().String(),
+		"idTypeBytes", id.Type(),
+	)
+
 	switch identity.KeyType {
 	case string(kms.KeyTypeEthereum):
 		keyIDs, err := pb.kms.KeysByIdentity(ctx, *identifier)
@@ -112,6 +124,17 @@ func (pb *PublisherEthGateway) PublishState(ctx context.Context, identifier *w3c
 			return nil, err
 		}
 
+		log.Info(ctx, "ETH TransitStateGeneric params",
+			"issuerDID", identifier.String(),
+			"from", opts.From.Hex(),
+			"issuerID", id.BigInt().String(),
+			"latestState", latestState.BigInt().String(),
+			"newState", newState.BigInt().String(),
+			"isOldStateGenesis", isOldStateGenesis,
+			"methodId", "1",
+			"methodParamsLen", 0,
+		)
+
 		tx, err = contractBinding.TransitStateGeneric(opts, id.BigInt(), latestState.BigInt(), newState.BigInt(), isOldStateGenesis, big.NewInt(1), []byte{})
 		if err != nil {
 			return nil, err
@@ -127,6 +150,7 @@ func (pb *PublisherEthGateway) PublishState(ctx context.Context, identifier *w3c
 			return nil, err
 		}
 
+		// Always use the configured shared publishing key for on-chain state publication.
 		opts, err := client.CreateTxOpts(ctxWT, pb.publishingKeyID)
 		if err != nil {
 			log.Error(ctx, "failed to create tx opts", "err", err)
@@ -150,10 +174,12 @@ func (pb *PublisherEthGateway) PublishState(ctx context.Context, identifier *w3c
 			log.Error(ctx, "failed to get contract binding", "err", err)
 			return nil, err
 		}
+
 		tx, err = contractBinding.TransitState(opts, id.BigInt(), latestState.BigInt(), newState.BigInt(), isOldStateGenesis, a, b, c)
 		if err != nil {
 			return nil, err
 		}
+
 	default:
 		return nil, errors.New("unsupported key type for publishing")
 	}
@@ -176,6 +202,7 @@ func (pb *PublisherEthGateway) adaptProofToAbi(proof *rstypes.ProofData) (proofA
 	if err != nil {
 		return
 	}
+
 	proofA = [2]*big.Int{a[0], a[1]}
 	proofB = [2][2]*big.Int{
 		{b[0][1], b[0][0]},
@@ -192,6 +219,7 @@ func getContractBinding(ethClient *eth.Client, resolverPrefix string, resolver n
 	if err != nil {
 		return nil, err
 	}
+
 	binding, err := abi.NewState(*addr, c)
 	if err != nil {
 		return nil, err

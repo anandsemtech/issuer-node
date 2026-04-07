@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { generatePath, useNavigate, useSearchParams } from "react-router-dom";
 
 import { createCredential, createLink } from "src/adapters/api/credentials";
+import { getIdentity } from "src/adapters/api/identities";
+import { publishState } from "src/adapters/api/issuer-state";
 import { notifyParseError } from "src/adapters/parsers";
 import {
   CredentialDirectIssuance,
@@ -20,7 +22,7 @@ import { SiderLayoutContent } from "src/components/shared/SiderLayoutContent";
 import { useEnvContext } from "src/contexts/Env";
 import { useIdentityContext } from "src/contexts/Identity";
 import { useIssuerStateContext } from "src/contexts/IssuerState";
-import { ApiSchema, JsonSchema, ProofType } from "src/domain";
+import { ApiSchema, IdentityType, JsonSchema, ProofType } from "src/domain";
 import { ROUTES } from "src/routes";
 import { AsyncTask, isAsyncTaskDataAvailable } from "src/utils/async";
 import { DID_SEARCH_PARAM, ISSUE_CREDENTIAL, SCHEMA_SEARCH_PARAM } from "src/utils/constants";
@@ -38,7 +40,10 @@ const defaultCredentialFormInput: CredentialFormInput = {
   issueCredential: {
     credentialStatusType: null,
     displayMethod: { enabled: false, type: "", url: null },
-    proofTypes: [ProofType.BJJSignature2021],
+    proofTypes: [
+                  ProofType.BJJSignature2021,
+                  ProofType.Iden3SparseMerkleTreeProof,
+                ],
     refreshService: { enabled: false, url: "" },
   },
 };
@@ -57,20 +62,41 @@ export function IssueCredential() {
 
   const [linkID, setLinkID] = useState<AsyncTask<string, null>>({ status: "pending" });
   const [step, setStep] = useState<Step>(did ? "issueCredential" : "issuanceMethod");
+  const [issuerKeyType, setIssuerKeyType] = useState<AsyncTask<IdentityType, null>>({
+    status: "pending",
+  });
+
   const [credentialFormInput, setCredentialFormInput] = useState<CredentialFormInput>(
     defaultCredentialFormInput.issuanceMethod.type === "directIssue"
       ? {
           ...defaultCredentialFormInput,
           issuanceMethod: { ...defaultCredentialFormInput.issuanceMethod, did },
-          issueCredential: { ...defaultCredentialFormInput.issueCredential, schemaID },
+          issueCredential: {
+            ...defaultCredentialFormInput.issueCredential,
+            proofTypes: [
+                          ProofType.BJJSignature2021,
+                          ProofType.Iden3SparseMerkleTreeProof,
+                        ],
+            schemaID,
+          },
         }
       : {
           ...defaultCredentialFormInput,
-          issueCredential: { ...defaultCredentialFormInput.issueCredential, schemaID },
+          issueCredential: {
+            ...defaultCredentialFormInput.issueCredential,
+            proofTypes: [
+                          ProofType.BJJSignature2021,
+                          ProofType.Iden3SparseMerkleTreeProof,
+                        ],
+            schemaID,
+          },
         }
   );
 
   const [isLoading, setIsLoading] = useState<boolean>(false);
+
+  const isEthIssuer =
+    isAsyncTaskDataAvailable(issuerKeyType) && issuerKeyType.data === IdentityType.ETH;
 
   const onChangeDid = (did?: string) => {
     const search = new URLSearchParams(searchParams);
@@ -119,6 +145,7 @@ export function IssueCredential() {
 
     if (schemaID && credentialSubjectAttributeWithoutId) {
       setIsLoading(true);
+
       const serializedCredentialForm = serializeCredentialLinkIssuance({
         attribute: credentialSubjectAttributeWithoutId,
         issueCredential: credentialLinkIssuance,
@@ -143,6 +170,7 @@ export function IssueCredential() {
       } else {
         void notifyParseError(serializedCredentialForm.error);
       }
+
       setIsLoading(false);
     }
   };
@@ -160,6 +188,7 @@ export function IssueCredential() {
 
     if (credentialSubjectAttribute) {
       setIsLoading(true);
+
       const serializedCredentialForm = serializeCredentialIssuance({
         attribute: credentialSubjectAttribute,
         credentialSchema: apiSchema.url,
@@ -173,18 +202,46 @@ export function IssueCredential() {
           identifier,
           payload: serializedCredentialForm.data,
         });
+
         if (response.success) {
-          navigate(
-            generatePath(ROUTES.credentialDetails.path, {
-              credentialID: response.data.id,
-            })
-          );
+          const shouldPublish = credentialIssuance.mtProof || isEthIssuer;
 
-          if (credentialIssuance.mtProof) {
+          if (shouldPublish) {
+            const publishResponse = await publishState({
+              env,
+              identifier,
+            });
+
             void notifyChange("credential");
-          }
 
-          void message.success("Credential issued");
+            navigate(
+              generatePath(ROUTES.credentialDetails.path, {
+                credentialID: response.data.id,
+              })
+            );
+
+            if (publishResponse.success) {
+              void message.success(
+                "Credential issued. Issuer state publication started. Offer links will appear once publication completes."
+              );
+            } else {
+              void message.warning(
+                [
+                  "Credential issued, but issuer state publication could not be started.",
+                  "The credential details page may keep showing waiting for publication until this is resolved.",
+                  publishResponse.error.message,
+                ].join(" ")
+              );
+            }
+          } else {
+            navigate(
+              generatePath(ROUTES.credentialDetails.path, {
+                credentialID: response.data.id,
+              })
+            );
+
+            void message.success("Credential issued");
+          }
         } else {
           void message.error(response.error.message);
         }
@@ -197,13 +254,61 @@ export function IssueCredential() {
   };
 
   useEffect(() => {
+    let ignore = false;
+
+    async function fetchIssuerKeyType() {
+      const response = await getIdentity({
+        env,
+        identifier,
+      });
+
+      if (!ignore) {
+        if (response.success) {
+          setIssuerKeyType({
+            data: response.data.keyType,
+            status: "successful",
+          });
+        } else {
+          setIssuerKeyType({ error: null, status: "failed" });
+        }
+      }
+    }
+
+    if (identifier) {
+      void fetchIssuerKeyType();
+    }
+
+    return () => {
+      ignore = true;
+    };
+  }, [env, identifier]);
+
+  useEffect(() => {
     if (schemaID) {
       setCredentialFormInput((currentCredentialFormInput) => ({
         ...currentCredentialFormInput,
-        issueCredential: { ...defaultCredentialFormInput.issueCredential, schemaID },
+        issueCredential: {
+          ...currentCredentialFormInput.issueCredential,
+          schemaID,
+        },
       }));
     }
   }, [schemaID]);
+
+  useEffect(() => {
+    if (isEthIssuer) {
+      setCredentialFormInput((current) => ({
+        ...current,
+        issueCredential: {
+          ...current.issueCredential,
+          proofTypes: [
+                        ProofType.BJJSignature2021,
+                        ProofType.Iden3SparseMerkleTreeProof,
+                      ],
+        },
+      }));
+    }
+  }, [isEthIssuer]);
 
   return (
     <SiderLayoutContent
@@ -214,7 +319,7 @@ export function IssueCredential() {
     >
       {(() => {
         switch (step) {
-          case "issuanceMethod": {
+          case "issuanceMethod":
             return (
               <IssuanceMethodForm
                 initialValues={credentialFormInput.issuanceMethod}
@@ -225,15 +330,15 @@ export function IssueCredential() {
                 }}
               />
             );
-          }
 
-          case "issueCredential": {
+          case "issueCredential":
             return (
               <Card className="issue-credential-card" title="Credential details">
                 <Space direction="vertical">
                   <IssueCredentialForm
                     did={did}
                     initialValues={credentialFormInput.issueCredential}
+                    isEthIssuer={isEthIssuer}
                     isLoading={isLoading}
                     onBack={() => {
                       setStep("issuanceMethod");
@@ -248,9 +353,19 @@ export function IssueCredential() {
                       jsonSchema: JsonSchema;
                       values: IssueCredentialFormData;
                     }) => {
+                      const safeValues = isEthIssuer
+                        ? {
+                            ...values,
+                            proofTypes: [
+                                          ProofType.BJJSignature2021,
+                                          ProofType.Iden3SparseMerkleTreeProof,
+                                        ],
+                          }
+                        : values;
+
                       const newCredentialFormInput: CredentialFormInput = {
                         ...credentialFormInput,
-                        issueCredential: values,
+                        issueCredential: safeValues,
                       };
 
                       setCredentialFormInput(newCredentialFormInput);
@@ -279,11 +394,9 @@ export function IssueCredential() {
                 </Space>
               </Card>
             );
-          }
 
-          case "summary": {
+          case "summary":
             return isAsyncTaskDataAvailable(linkID) && <Summary linkID={linkID.data} />;
-          }
         }
       })()}
     </SiderLayoutContent>

@@ -1,8 +1,8 @@
-# Configuring Privado Identity Chain (privado:main) is necessary as identities on the Privado ID Web Wallet and the Privado ID Wallet App are associated to this chain. This configuration ensures issuance of credentials to these identities.
+# Configuring Privado Identity Chain (privado:main) is necessary as identities on the Privado ID Web Wallet and the Privado ID Wallet App are associated to this chain.
 privado:
   main:
     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-    networkURL: https://rpc-mainnet.privado.id # Switch to dedicated rpc url as this public one might be rate limited
+    networkURL: https://rpc-mainnet.privado.id
     defaultGasLimit: 600000
     confirmationTimeout: 10s
     confirmationBlockCount: 5
@@ -21,29 +21,9 @@ privado:
       publishingKey: pbkey
 
 polygon:
-  # main:
-  #   contractAddress: 0x624ce98D2d27b20b8f8d521723Df8fC4db71D79D
-  #   networkURL: <your-rpc-url>
-  #   defaultGasLimit: 600000
-  #   confirmationTimeout: 10s
-  #   confirmationBlockCount: 5
-  #   receiptTimeout: 600s
-  #   minGasPrice: 0
-  #   maxGasPrice: 1000000
-  #   rpcResponseTimeout: 5s
-  #   waitReceiptCycleTime: 30s
-  #   waitBlockCycleTime: 30s
-  #   gasLess: false
-  #   rhsSettings:
-  #     mode: None
-  #     contractAddress: 0x7dF78ED37d0B39Ffb6d4D527Bb1865Bf85B60f81
-  #     rhsUrl: https://rhs-staging.polygonid.me
-  #     chainID: 137
-  #     publishingKey: pbkey
-
   amoy:
     contractAddress: 0x1a4cC30f2aA0377b0c3bc9848766D90cb4404124
-    networkURL: https://rpc-amoy.polygon.technology # Switch to dedicated rpc url as this public one might be rate limited
+    networkURL: https://rpc-amoy.polygon.technology
     defaultGasLimit: 600000
     confirmationTimeout: 10s
     confirmationBlockCount: 5
@@ -63,7 +43,7 @@ polygon:
 
   zkevm:
     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-    networkURL: https://zkevm-rpc.com # Switch to dedicated rpc url as this public one might be rate limited
+    networkURL: https://zkevm-rpc.com
     defaultGasLimit: 600000
     confirmationTimeout: 10s
     confirmationBlockCount: 5
@@ -83,7 +63,7 @@ polygon:
 
   cardona:
     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-    networkURL: https://etherscan.cardona.zkevm-rpc.com # Switch to dedicated rpc url as this public one might be rate limited
+    networkURL: https://etherscan.cardona.zkevm-rpc.com
     defaultGasLimit: 600000
     confirmationTimeout: 10s
     confirmationBlockCount: 5
@@ -101,108 +81,48 @@ polygon:
       chainID: 2442
       publishingKey: pbkey
 
-# ethereum:
-#   main:
-#     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-#     networkURL: <your-rpc-url>
-#     defaultGasLimit: 600000
-#     confirmationTimeout: 10s
-#     confirmationBlockCount: 5
-#     receiptTimeout: 600s
-#     minGasPrice: 0
-#     maxGasPrice: 1000000
-#     rpcResponseTimeout: 5s
-#     waitReceiptCycleTime: 30s
-#     waitBlockCycleTime: 30s
-#     gasLess: false
-#     rhsSettings:
-#       mode: None
-#       contractAddress: 0x7dF78ED37d0B39Ffb6d4D527Bb1865Bf85B60f81
-#       rhsUrl: https://rhs-staging.polygonid.me
-#       chainID: 1
-#       publishingKey: pbkey
+# -------------------------------
+# ✅ ADI TESTNET (customBlockchain)
+# -------------------------------
+customBlockchain:
+  adiTestnet:
+    # State proxy (your deployed State)
+    contractAddress: 0x35E20F0A1cf70b921F4d72536F2e599982B9352B
 
-#   sepolia:
-#     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-#     networkURL: <your-rpc-url>
-#     defaultGasLimit: 600000
-#     confirmationTimeout: 10s
-#     confirmationBlockCount: 5
-#     receiptTimeout: 600s
-#     minGasPrice: 0
-#     maxGasPrice: 1000000
-#     rpcResponseTimeout: 5s
-#     waitReceiptCycleTime: 30s
-#     waitBlockCycleTime: 30s
-#     gasLess: false
-#     rhsSettings:
-#       mode: None
-#       contractAddress: 0x7dF78ED37d0B39Ffb6d4D527Bb1865Bf85B60f81
-#       rhsUrl: https://rhs-staging.polygonid.me
-#       chainID: 11155111
-#       publishingKey: pbkey
+    # RPC: use your local retry proxy (recommended on Mac + docker)
+    # If your proxy is on the host at 127.0.0.1:9545, docker should use host.docker.internal
+    networkURL: http://host.docker.internal:9545
 
-# linea:
-#   main:
-#     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-#     networkURL: <your-rpc-url>
-#     defaultGasLimit: 600000
-#     confirmationTimeout: 10s
-#     confirmationBlockCount: 5
-#     receiptTimeout: 600s
-#     minGasPrice: 0
-#     maxGasPrice: 1000000
-#     rpcResponseTimeout: 5s
-#     waitReceiptCycleTime: 30s
-#     waitBlockCycleTime: 30s
-#     gasLess: false
-#     rhsSettings:
-#       mode: None
-#       contractAddress: 0x7dF78ED37d0B39Ffb6d4D527Bb1865Bf85B60f81
-#       rhsUrl: https://rhs-staging.polygonid.me
-#       chainID: 59144
-#       publishingKey: pbkey
+    # If you want to hit the upstream directly (less stable), use:
+    # networkURL: https://rpc.ab.testnet.adifoundation.ai
 
-#   sepolia:
-#     contractAddress: 0x3C9acB2205Aa72A05F6D77d708b5Cf85FCa3a896
-#     networkURL: <your-rpc-url>
-#     defaultGasLimit: 600000
-#     confirmationTimeout: 10s
-#     confirmationBlockCount: 5
-#     receiptTimeout: 600s
-#     minGasPrice: 0
-#     maxGasPrice: 1000000
-#     rpcResponseTimeout: 5s
-#     waitReceiptCycleTime: 30s
-#     waitBlockCycleTime: 30s
-#     gasLess: false
-#     rhsSettings:
-#       mode: None
-#       contractAddress: 0x7dF78ED37d0B39Ffb6d4D527Bb1865Bf85B60f81
-#       rhsUrl: https://rhs-staging.polygonid.me
-#       chainID: 59141
-#       publishingKey: pbkey
+    chainID: 99999
 
-#customBlockchain:
-#  customNetwork:
-#    contractAddress: { replace with state contract }
-#    networkURL: { replace with custom RPC }
-#    chainID: { replace with chain ID }
-#    networkFlag: { replace with network flag, e.g 0b0011_0001 }
-#    method: iden3
-#    defaultGasLimit: 600000
-#    confirmationTimeout: 10s
-#    confirmationBlockCount: 5
-#    receiptTimeout: 600s
-#    minGasPrice: 0
-#    maxGasPrice: 1000000
-#    rpcResponseTimeout: 5s
-#    waitReceiptCycleTime: 30s
-#    waitBlockCycleTime: 30s
-#    gasLess: false
-#    rhsSettings:
-#      mode: { None | OffChain | OnChain | All}
-#      contractAddress: 0xbEeB6bB53504E8C872023451fd0D23BeF01d320B
-#      rhsUrl: https://rhs-staging.polygonid.me
-#      chainID: 137
-#      publishingKey: pbkey
+    # 0x0113 = 275 decimal
+    networkFlag: 275
+
+    method: iden3
+
+    defaultGasLimit: 600000
+    confirmationTimeout: 10s
+    confirmationBlockCount: 5
+    receiptTimeout: 600s
+    minGasPrice: 0
+    maxGasPrice: 1000000
+    rpcResponseTimeout: 5s
+    waitReceiptCycleTime: 30s
+    waitBlockCycleTime: 30s
+    gasLess: false
+
+    rhsSettings:
+      # Keep None if you are not using RHS yet.
+      mode: None
+
+      # To avoid parser issues, DON'T leave rhsUrl empty.
+      rhsUrl: https://rhs-staging.polygonid.me
+
+      # This is the common RHS contract used in sample configs
+      contractAddress: 0x7dF78ED37d0B39Ffb6d4D527Bb1865Bf85B60f81
+
+      chainID: 99999
+      publishingKey: pbkey
