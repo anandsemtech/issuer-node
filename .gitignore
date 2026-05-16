@@ -1,37 +1,80 @@
-# Binaries for programs and plugins
+# ----------------------------
+# Binaries
+# ----------------------------
 bin/
-.idea
 *.exe
 *.exe~
 *.dll
 *.so
 *.dylib
 
+# ----------------------------
+# Environment (NEVER COMMIT)
+# ----------------------------
+.env
+.env.*
 .env-api
 .env-issuer
 .env-ui
+
+# ----------------------------
+# Vault (CRITICAL - NEVER PUSH)
+# ----------------------------
+.vault/
+infrastructure/local/.vault/
+infrastructure/local/.vault/data/
+infrastructure/local/.vault/plugins/
+infrastructure/local/.vault/policies/
+infrastructure/local/.vault/file/
+
+# ----------------------------
+# Secrets / keys
+# ----------------------------
+kms_localstorage_keys.json
+*.key
+*.pem
+
+# ----------------------------
+# Config overrides
+# ----------------------------
 resolvers_settings.yaml
 
-infrastructure/local/.vault/data
-infrastructure/local/.vault/plugins
-infrastructure/local/.vault/policies
-infrastructure/local/.vault/file
+# ----------------------------
+# IDE / OS
+# ----------------------------
+.idea/
+.vscode/
+.fleet/
+.DS_Store
+**/.DS_Store
 
+# ----------------------------
+# Go
+# ----------------------------
+*.test
+*.out
+
+# ----------------------------
+# Temp / misc
+# ----------------------------
+*.log
+tmp/
+temp/
+
+# ----------------------------
+# Local backup artifacts
+# ----------------------------
+*.bundle
+*.patch
+*-untracked-files.txt
+
+# ----------------------------
+# Changelog tools
+# ----------------------------
 tools/changelog/input.md
 tools/changelog/changelog.md
 
-kms_localstorage_keys.json
-
-.fleet
-.vscode/
-
-# Test binary, built with `go test -c`
-*.test
-
-# Output of the go coverage tool, specifically when used with LiteIDE
-*.out
-
-# Dependency directories (remove the comment below to include it)
+# ----------------------------
+# Optional (KEEP COMMENTED unless needed)
+# ----------------------------
 # vendor/
-
-.DS_STORE
